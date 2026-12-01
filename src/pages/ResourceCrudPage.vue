@@ -780,11 +780,7 @@ async function request(path, options = {}) {
   const result = await response.json().catch(() => null)
   if (!result) throw new Error('Resposta inválida do servidor de autenticação.')
   if (!response.ok)
-    throw new Error(
-      response.status >= 500 && result.reference_id
-        ? `${result.message} (referência: ${result.reference_id})`
-        : result.message || 'Não foi possível concluir o pedido.'
-    )
+    throw new Error(result.message || 'Não foi possível concluir o pedido.')
   return result
 }
 async function loadRecords() {
