@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import {
   createHash,
+  randomUUID,
   randomBytes,
   scrypt as scryptCallback,
   timingSafeEqual
@@ -1217,6 +1218,7 @@ const corsOrigins = new Set([
 */
 
 const server = createServer(async (request, response) => {
+  const requestId = randomUUID()
   try {
     const origin = request.headers.origin
 
@@ -3104,16 +3106,28 @@ const server = createServer(async (request, response) => {
       message: 'Rota não encontrada.'
     })
   } catch (error) {
-    console.error('Erro no servidor:', error)
-
     const status =
       error instanceof SyntaxError || error instanceof InputError ? 400 : 500
+    const path = (request.url || '/').split('?')[0]
+    console.error(
+      'Falha no pedido da API:',
+      JSON.stringify({
+        request_id: requestId,
+        method: request.method,
+        path,
+        code: error.code || null,
+        message: error.message,
+        sql_state: error.sqlState || null,
+        stack: error.stack
+      })
+    )
 
     return sendJson(response, status, {
       message:
         status === 400
           ? error.message || 'Pedido inválido.'
-          : 'Erro interno do servidor.'
+          : 'Erro interno do servidor.',
+      ...(status === 500 ? { reference_id: requestId } : {})
     })
   }
 })
