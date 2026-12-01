@@ -900,16 +900,11 @@ async function handleResourceRequest(request, response, url, resourceName) {
         )
       }
 
-      const rows = await query(
-        `
-        ${resource.select}
-        WHERE ${resource.table}.id = ?
-        `,
-        [result.insertId]
-      )
-
       return sendJson(response, 201, {
-        record: rows[0]
+        record: {
+          id: result.insertId,
+          ...record
+        }
       })
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') {
@@ -2781,17 +2776,11 @@ const server = createServer(async (request, response) => {
           ]
         )
 
-        const created = await query(
-          `
-              SELECT *
-              FROM guardians
-              WHERE id = ?
-              `,
-          [result.insertId]
-        )
-
         return sendJson(response, 201, {
-          guardian: created[0]
+          guardian: {
+            id: result.insertId,
+            ...guardian
+          }
         })
       }
 
