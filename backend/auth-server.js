@@ -15,32 +15,14 @@ import { pool } from './db.js'
 const scrypt = promisify(scryptCallback)
 
 const loginAttempts = new Map()
-const transientReadErrors = new Set([
-  'ECONNRESET',
-  'PROTOCOL_CONNECTION_LOST',
-  'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR',
-  'ETIMEDOUT',
-  'EPIPE',
-  'ECONNREFUSED',
-  'ER_SERVER_SHUTDOWN',
-  'ER_QUERY_TIMEOUT'
-])
 
 class InputError extends Error {}
 
 const hashToken = token => createHash('sha256').update(token).digest('hex')
 
 async function query(sql, params = []) {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      const [rows] = await pool.query(sql, params)
-      return rows
-    } catch (error) {
-      if (attempt > 0 || !transientReadErrors.has(error.code)) throw error
-      console.warn(`[DB] ${error.code} during read; retrying once.`)
-      await new Promise(resolve => setTimeout(resolve, 250))
-    }
-  }
+  const [rows] = await pool.query(sql, params)
+  return rows
 }
 
 async function execute(sql, params = []) {

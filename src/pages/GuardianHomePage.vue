@@ -635,7 +635,6 @@ const trajectoryRequests = new Set()
 let pickupLocationWatchId = null
 let pickupLocationTimeout = null
 let bestPickupLocation = null
-let studentsLoadInFlight = false
 
 onMounted(() => {
   loadStudents()
@@ -658,8 +657,6 @@ onUnmounted(() => {
 })
 
 async function loadStudents() {
-  if (studentsLoadInFlight) return
-  studentsLoadInFlight = true
   errorMessage.value = ''
   try {
     const response = await apiFetch('/api/guardian/students', {
@@ -688,7 +685,6 @@ async function loadStudents() {
       error.message || 'Não foi possível contactar o servidor.'
   } finally {
     loading.value = false
-    studentsLoadInFlight = false
   }
 }
 
