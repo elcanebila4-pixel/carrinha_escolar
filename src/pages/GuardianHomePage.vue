@@ -82,6 +82,8 @@
       </div>
       <div v-if="hasLiveGps" class="map-legend">
         <span><i class="van-dot" /> Carrinha</span>
+        <span><i class="trajectory-line" /> Percurso percorrido</span>
+        <span><i class="planned-line" /> Rota prevista</span>
         <span><i class="destination-dot" /> Destino</span>
       </div>
       <div v-if="activeRouteEtas.length" class="map-route-etas">
@@ -625,8 +627,14 @@ let mapInstance = null
 let baseLayers = null
 let hasCenteredOnTrip = false
 const mapMarkers = new Map()
+const mapAccuracyCircles = new Map()
 const routePolylines = new Map()
+const trajectoryPolylines = new Map()
 const routeRequests = new Map()
+const trajectoryRequests = new Set()
+let pickupLocationWatchId = null
+let pickupLocationTimeout = null
+let bestPickupLocation = null
 
 onMounted(() => {
   loadStudents()
@@ -635,10 +643,15 @@ onMounted(() => {
 })
 onUnmounted(() => {
   clearInterval(refreshTimer)
+  stopPickupLocationWatch()
   for (const marker of mapMarkers.values()) marker.remove()
   mapMarkers.clear()
+  for (const circle of mapAccuracyCircles.values()) circle.remove()
+  mapAccuracyCircles.clear()
   for (const line of routePolylines.values()) line.remove()
   routePolylines.clear()
+  for (const line of trajectoryPolylines.values()) line.remove()
+  trajectoryPolylines.clear()
   mapInstance?.remove()
   mapInstance = null
 })
@@ -711,33 +724,70 @@ function useDeviceLocation() {
     return
   }
 
+  stopPickupLocationWatch()
   locationLoading.value = true
   locationError.value = false
-  locationMessage.value = 'A obter a localização do dispositivo…'
+  bestPickupLocation = null
+  locationMessage.value =
+    'A procurar uma posição GPS precisa. Mantenha o telefone num local aberto…'
 
-  navigator.geolocation.getCurrentPosition(
+  pickupLocationWatchId = navigator.geolocation.watchPosition(
     ({ coords }) => {
+      const accuracy = Number(coords.accuracy)
+      if (
+        !Number.isFinite(accuracy) ||
+        (bestPickupLocation && accuracy >= bestPickupLocation.accuracy)
+      )
+        return
+
+      bestPickupLocation = {
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy
+      }
       pendingGuardianLocation.value = {
         latitude: coords.latitude,
         longitude: coords.longitude
       }
-      locationLoading.value = false
-      locationMessage.value = `Localização obtida. Precisão estimada: ${Math.round(coords.accuracy)} m. Confirme o ponto no mapa e guarde.`
+      locationMessage.value = `Melhor precisão até agora: ±${Math.round(accuracy)} m. A procurar uma leitura ainda melhor…`
+
+      if (accuracy <= 20) finishPickupLocationCapture()
     },
     error => {
+      if (error.code !== 1) return
+      stopPickupLocationWatch()
       locationError.value = true
       locationLoading.value = false
       locationMessage.value =
-        error.code === 1
-          ? 'Permita o acesso à localização nas definições do navegador e tente novamente.'
-          : error.code === 3
-            ? 'O GPS demorou demasiado tempo a responder. Tente novamente num local com melhor sinal.'
-            : 'Não foi possível obter a localização. Verifique o GPS e tente novamente.'
+        'Permita o acesso à localização nas definições do telefone e tente novamente.'
     },
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 }
   )
+  pickupLocationTimeout = setTimeout(finishPickupLocationCapture, 25000)
 }
 
+function stopPickupLocationWatch() {
+  if (pickupLocationWatchId !== null)
+    navigator.geolocation?.clearWatch(pickupLocationWatchId)
+  pickupLocationWatchId = null
+  if (pickupLocationTimeout) clearTimeout(pickupLocationTimeout)
+  pickupLocationTimeout = null
+}
+
+function finishPickupLocationCapture() {
+  if (!locationLoading.value) return
+  stopPickupLocationWatch()
+  locationLoading.value = false
+
+  if (!bestPickupLocation) {
+    locationError.value = true
+    locationMessage.value =
+      'Não foi possível obter GPS. Tente num local aberto ou marque o ponto diretamente no mapa.'
+    return
+  }
+
+  locationMessage.value = `Localização obtida com precisão estimada de ±${Math.round(bestPickupLocation.accuracy)} m. Ajuste o marcador no mapa, se necessário, e guarde.`
+}
 function loadGuardianMap() {
   try {
     if (!mapElement.value) return
@@ -771,20 +821,33 @@ function syncGuardianMarkers() {
   if (!mapInstance) return
   const points = new Map()
   const activeTripIds = new Set()
+  const activeVanKeys = new Set()
   for (const student of students.value) {
     if (student.trip_status !== 'in_progress') continue
     activeTripIds.add(String(student.trip_id))
     if (student.latitude != null && student.longitude != null) {
+      const accuracy =
+        student.location_accuracy == null
+          ? Number.NaN
+          : Number(student.location_accuracy)
+      const accuracyLabel = Number.isFinite(accuracy)
+        ? ` · precisão GPS ±${Math.round(accuracy)} m`
+        : ''
+      activeVanKeys.add(`van-${student.trip_id}`)
       points.set(`van-${student.trip_id}`, {
+        kind: 'van',
         position: [Number(student.latitude), Number(student.longitude)],
-        title: `${student.vehicle_plate || 'Carrinha'} · ${student.route_name}`,
+        title: `${student.vehicle_plate || 'Carrinha'} · ${student.route_name}${accuracyLabel}`,
         label: 'C',
-        color: '#467d47'
+        color: '#467d47',
+        accuracy: Number.isFinite(accuracy) ? accuracy : null
       })
       loadRoadRoute(student)
+      loadTripTrajectory(student)
     }
     if (student.end_latitude != null && student.end_longitude != null) {
       points.set(`destination-${student.trip_id}`, {
+        kind: 'destination',
         position: [Number(student.end_latitude), Number(student.end_longitude)],
         title: `Destino · ${student.route_name}`,
         label: 'D',
@@ -799,6 +862,19 @@ function syncGuardianMarkers() {
       routePolylines.delete(tripId)
       routeRequests.delete(tripId)
       delete etaByTrip.value[tripId]
+    }
+  }
+  for (const [tripId, line] of trajectoryPolylines) {
+    if (!activeTripIds.has(tripId)) {
+      line.remove()
+      trajectoryPolylines.delete(tripId)
+    }
+  }
+
+  for (const [key, circle] of mapAccuracyCircles) {
+    if (!activeVanKeys.has(key)) {
+      circle.remove()
+      mapAccuracyCircles.delete(key)
     }
   }
 
@@ -826,6 +902,28 @@ function syncGuardianMarkers() {
           .bindTooltip(point.title)
       )
     }
+    if (point.kind === 'van' && point.accuracy > 0) {
+      const circle = mapAccuracyCircles.get(key)
+      if (circle) {
+        circle.setLatLng(point.position)
+        circle.setRadius(point.accuracy)
+      } else {
+        mapAccuracyCircles.set(
+          key,
+          L.circle(point.position, {
+            radius: point.accuracy,
+            color: '#467d47',
+            weight: 1,
+            opacity: 0.65,
+            fillOpacity: 0.08,
+            interactive: false
+          }).addTo(mapInstance)
+        )
+      }
+    } else if (point.kind === 'van') {
+      mapAccuracyCircles.get(key)?.remove()
+      mapAccuracyCircles.delete(key)
+    }
   }
 
   if (!points.size) hasCenteredOnTrip = false
@@ -846,7 +944,9 @@ async function loadRoadRoute(student) {
   const previous = routeRequests.get(tripId)
   if (
     previous?.inFlight ||
-    (previous && Date.now() - previous.requestedAt < 60000)
+    (previous &&
+      (previous.position === positionKey ||
+        Date.now() - previous.requestedAt < 60000))
   )
     return
   routeRequests.set(tripId, { ...previous, inFlight: true })
@@ -891,6 +991,45 @@ async function loadRoadRoute(student) {
   } catch {
     routeRequests.set(tripId, { ...previous, inFlight: false })
     // GPS tracking remains available if the route service is temporarily offline.
+  }
+}
+
+async function loadTripTrajectory(student) {
+  const tripId = String(student.trip_id)
+  if (trajectoryRequests.has(tripId)) return
+  trajectoryRequests.add(tripId)
+  try {
+    const response = await apiFetch(
+      `/api/guardian/trips/${encodeURIComponent(tripId)}/locations`,
+      { credentials: 'include' }
+    )
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) return
+    const path = (result.locations || [])
+      .filter(
+        point =>
+          Number.isFinite(Number(point.latitude)) &&
+          Number.isFinite(Number(point.longitude))
+      )
+      .map(point => [Number(point.latitude), Number(point.longitude)])
+    if (!mapInstance || path.length < 2) return
+
+    const line = trajectoryPolylines.get(tripId)
+    if (line) line.setLatLngs(path)
+    else {
+      trajectoryPolylines.set(
+        tripId,
+        L.polyline(path, {
+          color: '#3268c8',
+          opacity: 0.92,
+          weight: 5
+        }).addTo(mapInstance)
+      )
+    }
+  } catch {
+    // Try again on the next map refresh if the network is temporarily unavailable.
+  } finally {
+    trajectoryRequests.delete(tripId)
   }
 }
 
@@ -1273,6 +1412,19 @@ function mapsUrl(latitude, longitude) {
 }
 .destination-dot {
   background: #bd7544;
+}
+.trajectory-line,
+.planned-line {
+  width: 20px !important;
+  height: 0 !important;
+  border: 0 !important;
+  border-top: 3px solid #3268c8 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+.planned-line {
+  border-top-color: #547e48 !important;
+  border-top-style: dashed !important;
 }
 .students-grid {
   display: grid;

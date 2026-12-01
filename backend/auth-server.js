@@ -30,6 +30,21 @@ async function execute(sql, params = []) {
   return result
 }
 
+function distanceBetweenCoordinatesMeters(first, second) {
+  const radians = degrees => (degrees * Math.PI) / 180
+  const latitudeDelta = radians(second.latitude - first.latitude)
+  const longitudeDelta = radians(second.longitude - first.longitude)
+  const latitude1 = radians(first.latitude)
+  const latitude2 = radians(second.latitude)
+  const haversine =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(latitude1) *
+      Math.cos(latitude2) *
+      Math.sin(longitudeDelta / 2) ** 2
+
+  return 6371000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
+}
+
 async function ensureTransportRelationsSchema() {
   const guardianColumn = await query(
     "SHOW COLUMNS FROM users LIKE 'guardian_id'"
@@ -219,6 +234,19 @@ async function ensureTransportRelationsSchema() {
       type VARCHAR(24) NOT NULL,
       recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX trip_events_trip_index (trip_id, recorded_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `)
+  await execute(`
+    CREATE TABLE IF NOT EXISTS trip_location_history (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      trip_id BIGINT UNSIGNED NOT NULL,
+      latitude DOUBLE NOT NULL,
+      longitude DOUBLE NOT NULL,
+      accuracy DOUBLE DEFAULT NULL,
+      recorded_at DATETIME(3) NOT NULL,
+      INDEX trip_location_history_trip_time_index (trip_id, recorded_at),
+      CONSTRAINT fk_trip_location_history_trip
+        FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `)
 }
@@ -1938,6 +1966,51 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, { locations })
     }
 
+    const guardianTripLocationsMatch = url.pathname.match(
+      /^\/api\/guardian\/trips\/(\d+)\/locations$/
+    )
+    if (guardianTripLocationsMatch && request.method === 'GET') {
+      const user = await getAuthenticatedUser(request)
+      if (!user) {
+        return sendJson(response, 401, {
+          message: 'Inicie sessÃ£o para continuar.'
+        })
+      }
+      if (user.role !== 'guardian' || !user.guardian_id) {
+        return sendJson(response, 403, {
+          message: 'Acesso reservado ao encarregado.'
+        })
+      }
+
+      const tripId = Number(guardianTripLocationsMatch[1])
+      const associatedTrip = await query(
+        `SELECT trips.id
+           FROM trips
+           JOIN students ON students.route_id = trips.route_id
+           WHERE trips.id = ?
+             AND trips.status = 'in_progress'
+             AND students.guardian_id = ?
+           LIMIT 1`,
+        [tripId, user.guardian_id]
+      )
+      if (!associatedTrip.length) {
+        return sendJson(response, 404, {
+          message: 'Viagem ativa nÃ£o encontrada para este encarregado.'
+        })
+      }
+
+      const locations = await query(
+        `SELECT latitude, longitude, accuracy, recorded_at
+           FROM trip_location_history
+           WHERE trip_id = ?
+           ORDER BY recorded_at DESC
+           LIMIT 1000`,
+        [tripId]
+      )
+
+      return sendJson(response, 200, { locations: locations.reverse() })
+    }
+
     const gpsMatch = url.pathname.match(/^\/api\/trips\/(\d+)\/location$/)
 
     if (gpsMatch && request.method === 'POST') {
@@ -2024,6 +2097,44 @@ const server = createServer(async (request, response) => {
           databaseRecordedAt
         ]
       )
+
+      const previousLocations = await query(
+        `SELECT latitude, longitude, recorded_at
+           FROM trip_location_history
+           WHERE trip_id = ?
+           ORDER BY recorded_at DESC
+           LIMIT 1`,
+        [tripId]
+      )
+      const previousLocation = previousLocations[0]
+      const currentLocation = { latitude, longitude }
+      const secondsSincePrevious = previousLocation
+        ? (Date.parse(`${databaseRecordedAt.replace(' ', 'T')}Z`) -
+            Date.parse(`${previousLocation.recorded_at.replace(' ', 'T')}Z`)) /
+          1000
+        : Infinity
+      const distanceSincePrevious = previousLocation
+        ? distanceBetweenCoordinatesMeters(previousLocation, currentLocation)
+        : Infinity
+
+      if (
+        !previousLocation ||
+        secondsSincePrevious >= 15 ||
+        distanceSincePrevious >= 25
+      ) {
+        await execute(
+          `INSERT INTO trip_location_history
+             (trip_id, latitude, longitude, accuracy, recorded_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            tripId,
+            latitude,
+            longitude,
+            Number.isFinite(accuracy) ? accuracy : null,
+            databaseRecordedAt
+          ]
+        )
+      }
 
       return sendJson(response, 200, {
         ok: true,
@@ -2183,6 +2294,7 @@ const server = createServer(async (request, response) => {
             vehicles.plate AS vehicle_plate,
             vehicle_locations.latitude,
             vehicle_locations.longitude,
+            vehicle_locations.accuracy AS location_accuracy,
             vehicle_locations.recorded_at AS location_at,
             trip_student_status.status AS attendance_status,
             trip_student_status.recorded_at AS attendance_at,
