@@ -373,12 +373,21 @@ export function requestLocalApi(path, options = {}) {
 }
 
 export function iniciarSessaoLocal(email = 'local@carrinhaescolar.app') {
+  if (!import.meta.env.DEV) {
+    throw new Error('O modo local só está disponível durante o desenvolvimento.')
+  }
+
   const session = { email, local: true }
   localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(session))
   return session
 }
 
 export function obterSessaoLocal() {
+  if (!import.meta.env.DEV) {
+    terminarSessaoLocal()
+    return null
+  }
+
   try {
     return JSON.parse(localStorage.getItem(LOCAL_SESSION_KEY) || 'null')
   } catch {

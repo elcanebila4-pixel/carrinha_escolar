@@ -87,6 +87,7 @@
                   no-caps
                 />
                 <q-btn
+                  v-if="isDevelopment"
                   class="local-button"
                   type="button"
                   label="Acessar dados deste telefone"
@@ -147,6 +148,7 @@ import {
 import { apiFetch } from '../services/api-url.js'
 
 const router = useRouter()
+const isDevelopment = import.meta.env.DEV
 const email = ref('')
 const password = ref('')
 const rememberMe = ref(false)
