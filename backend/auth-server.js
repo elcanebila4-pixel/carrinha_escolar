@@ -2580,11 +2580,27 @@ const server = createServer(async (request, response) => {
           ]
         )
 
+        const created = await query(
+          `
+              SELECT
+                students.*,
+                guardians.name AS guardian_name,
+                guardians.phone AS guardian_phone,
+                routes.name AS route_name
+              FROM students
+              LEFT JOIN guardians
+                ON guardians.id =
+                   students.guardian_id
+              LEFT JOIN routes
+                ON routes.id =
+                   students.route_id
+              WHERE students.id = ?
+              `,
+          [result.insertId]
+        )
+
         return sendJson(response, 201, {
-          student: {
-            id: result.insertId,
-            ...student
-          }
+          student: created[0]
         })
       }
 
