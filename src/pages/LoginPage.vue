@@ -140,10 +140,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  iniciarSessaoLocal,
-  terminarSessaoLocal
-} from '../services/database.js'
+import { iniciarSessaoLocal } from '../services/database.js'
 import { apiFetch } from '../services/api-url.js'
 
 const router = useRouter()
@@ -178,7 +175,6 @@ async function onSubmit() {
     if (!result) throw new TypeError('Resposta inválida do servidor de login.')
     if (!response.ok)
       throw new Error(result.message || 'Não foi possível iniciar sessão.')
-    terminarSessaoLocal()
     if (result.token) {
       localStorage.setItem('carrinha_api_session_token', result.token)
     } else {
@@ -193,7 +189,7 @@ async function onSubmit() {
   } catch (error) {
     loginError.value =
       error instanceof TypeError
-        ? 'Não foi possível contactar a API online. Verifique a ligação à Internet e tente novamente.'
+        ? 'Não foi possível contactar o servidor de login. Inicie a API com “npm run auth:server” e tente novamente.'
         : error.message || 'Não foi possível iniciar sessão. Tente novamente.'
   } finally {
     loading.value = false

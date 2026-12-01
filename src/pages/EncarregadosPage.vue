@@ -551,7 +551,7 @@ async function request(path, options = {}) {
     })
   } catch {
     throw new Error(
-      'Não foi possível contactar a API online. Verifique a ligação à Internet e tente novamente.'
+      'Não foi possível contactar a API. Confirme se “npm run auth:server” está em execução.'
     )
   }
   const result = await response.json().catch(() => null)

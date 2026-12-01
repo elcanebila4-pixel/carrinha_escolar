@@ -555,7 +555,7 @@ async function request(path, options = {}) {
     })
   } catch {
     throw new Error(
-      'Não foi possível contactar a API online. Verifique a ligação à Internet e tente novamente.'
+      'Não foi possível contactar a API. Confirme se “npm run auth:server” está em execução.'
     )
   }
   const result = await response.json().catch(() => null)
@@ -564,11 +564,8 @@ async function request(path, options = {}) {
       'Resposta inválida do servidor. Confirme se a API de login está iniciada.'
     )
   if (!response.ok)
-    throw new Error(
-      response.status >= 500 && result.reference_id
-        ? `${result.message} (referência: ${result.reference_id})`
-        : result.message || 'Não foi possível concluir o pedido.'
-    )
+    throw new Error(result.message || 'Não foi possível concluir o pedido.')
+  return result
 }
 
 async function loadStudents() {
