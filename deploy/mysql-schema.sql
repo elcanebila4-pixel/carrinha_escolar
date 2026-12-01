@@ -166,18 +166,6 @@ CREATE TABLE `vehicle_locations` (
   CONSTRAINT `fk_vehicle_locations_trip` FOREIGN KEY (`trip_id`) REFERENCES `trips` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE `trip_location_history` (
-  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `trip_id` bigint unsigned NOT NULL,
-  `latitude` double NOT NULL,
-  `longitude` double NOT NULL,
-  `accuracy` double DEFAULT NULL,
-  `recorded_at` datetime(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `trip_location_history_trip_time_index` (`trip_id`, `recorded_at`),
-  CONSTRAINT `fk_trip_location_history_trip` FOREIGN KEY (`trip_id`) REFERENCES `trips` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
 CREATE TABLE `vehicles` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `plate` varchar(50) NOT NULL,

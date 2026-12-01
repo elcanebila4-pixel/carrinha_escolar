@@ -281,13 +281,7 @@
           GPS atualizado {{ formatTime(trip.location.recorded_at) }}
           <span v-if="trip.location.latitude != null">
             · {{ Number(trip.location.latitude).toFixed(5) }},
-            {{ Number(trip.location.longitude).toFixed(5) }}
-            <span
-              v-if="trip.location.accuracy != null && Number.isFinite(Number(trip.location.accuracy))"
-            >
-              · precisão ±{{ Math.round(Number(trip.location.accuracy)) }} m
-            </span>
-          </span>
+            {{ Number(trip.location.longitude).toFixed(5) }}</span
           >
         </p>
         <p v-if="trip.status === 'in_progress'" class="gps-caption">
@@ -584,7 +578,7 @@ function startTracking(trip) {
           ? 'O GPS ainda est\u00e1 a procurar sinal. A partilha continua ativa.'
           : 'N\u00e3o foi poss\u00edvel obter uma posi\u00e7\u00e3o agora. A partilha continua ativa.'
     },
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 }
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 60000 }
   )
 }
 
